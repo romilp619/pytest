@@ -1,0 +1,1 @@
+Fixed a collection ``TypeError`` when a parametrized test used ``bytes`` values or ``bytes`` ids while :confval:`disable_test_id_escaping_and_forfeit_all_rights_to_community_support` was enabled. ``bytes`` are still escaped to ASCII; the option continues to leave non-ASCII Unicode strings unescaped.
