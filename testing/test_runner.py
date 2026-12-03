@@ -1489,16 +1489,18 @@ def test_parametrized_exception_snapshot_owns_restore() -> None:
         )
     )
 
+    # Set the links directly. ``raise`` does not replace an existing
+    # ``__context__`` on every interpreter, so this does not depend on that.
     try:
-        raise RuntimeError("during")
-    except RuntimeError:
-        try:
-            raise error
-        except ValueError:
-            pass
+        raise error
+    except ValueError:
+        pass
+    error.__context__ = RuntimeError("during")
+    error.__cause__ = KeyError("temp")
     other.__cause__ = KeyError("temp")
     assert getattr(error, "__traceback__") is not None
     assert getattr(error, "__context__") is not original_context
+    assert getattr(error, "__suppress_context__") is True
     assert getattr(other, "__suppress_context__") is True
 
     saved.restore()
