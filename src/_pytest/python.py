@@ -204,6 +204,79 @@ def pytest_pyfunc_call(pyfuncitem: Function) -> object | None:
     return True
 
 
+@dataclasses.dataclass(frozen=True)
+class _ParametrizeExceptionState:
+    """Links on a parametrized exception instance, taken before the test runs.
+
+    ``suppress_context`` is restored last: assigning ``__cause__`` forces it on.
+    """
+
+    traceback: types.TracebackType | None
+    context: BaseException | None
+    cause: BaseException | None
+    suppress_context: bool
+
+
+def _parametrize_exception_states(
+    item: nodes.Item,
+) -> list[tuple[BaseException, _ParametrizeExceptionState]]:
+    """Snapshot ``BaseException`` values stored on ``item.callspec``.
+
+    The parametrize mark keeps those instances for the whole session. Raising
+    one writes the test traceback onto the instance (#15483).
+    """
+    callspec = getattr(item, "callspec", None)
+    if callspec is None:
+        return []
+    saved: list[tuple[BaseException, _ParametrizeExceptionState]] = []
+    seen: set[int] = set()
+    for value in callspec.params.values():
+        if not isinstance(value, BaseException):
+            continue
+        identity = id(value)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        saved.append(
+            (
+                value,
+                _ParametrizeExceptionState(
+                    value.__traceback__,
+                    value.__context__,
+                    value.__cause__,
+                    value.__suppress_context__,
+                ),
+            )
+        )
+    return saved
+
+
+def _restore_parametrize_exception_states(
+    saved: list[tuple[BaseException, _ParametrizeExceptionState]],
+) -> None:
+    for exc, state in saved:
+        exc.__traceback__ = state.traceback
+        exc.__context__ = state.context
+        exc.__cause__ = state.cause
+        exc.__suppress_context__ = state.suppress_context
+
+
+@hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item: nodes.Item) -> Generator[None, object, object]:
+    # Parametrize values live as long as the test module (the mark holds
+    # them). Raising a BaseException instance writes the test traceback, and
+    # any __context__/__cause__, onto that shared object, which keeps the test
+    # frame and its locals alive for the rest of the session (#15483).
+    # Snapshot before the run and restore only after the wrapped
+    # implementation returns: that is where the setup, call and teardown
+    # reports are built, and the chained-exception repr reads these attributes.
+    saved = _parametrize_exception_states(item)
+    try:
+        return (yield)
+    finally:
+        _restore_parametrize_exception_states(saved)
+
+
 def pytest_collect_directory(
     path: Path, parent: nodes.Collector
 ) -> nodes.Collector | None:

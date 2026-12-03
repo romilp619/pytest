@@ -1,0 +1,2 @@
+An exception instance passed as a :ref:`@pytest.mark.parametrize <pytest.mark.parametrize ref>` value no longer keeps the test's stack frame and local variables alive for the rest of the session.
+Raising that shared instance sets ``__traceback__`` (and ``__context__`` / ``__cause__`` when it is chained) on the object the parametrize mark retains; pytest now restores those attributes after the test's teardown report, so the failure output still includes the exception chain.
