@@ -437,6 +437,101 @@ class TestMetafunc:
                 IdMaker([], [], None, None, None, None)._idval(val, "a", 6) == expected
             )
 
+    def test_bytes_idval_with_escaping_disabled(self) -> None:
+        """Bytes stay escaped when test-id escaping is disabled.
+
+        Regression test for #15473: returning the raw bytes crashed
+        collection with ``TypeError: sequence item 0: expected str
+        instance, bytes found``.
+        """
+        option = "disable_test_id_escaping_and_forfeit_all_rights_to_community_support"
+        config = cast(pytest.Config, _IdMakerConfig({option: True}))
+        values: list[tuple[str | bytes, str]] = [
+            (b"", ""),
+            (b"ascii", "ascii"),
+            (b"\xc3\xb4\xff\xe4", r"\xc3\xb4\xff\xe4"),
+            (b"\xff", r"\xff"),
+            (b"a\nb", r"a\nb"),
+            ("ação", "ação"),
+        ]
+        for val, expected in values:
+            actual = IdMaker([], [], None, None, config, None)._idval(val, "a", 6)
+            assert isinstance(actual, str)
+            assert actual == expected
+
+    def test_bytes_explicit_ids_with_escaping_disabled(self) -> None:
+        """``ids=[bytes]`` and an ids callable returning bytes stay escaped.
+
+        Regression test for #15473.
+        """
+        option = "disable_test_id_escaping_and_forfeit_all_rights_to_community_support"
+        config = cast(pytest.Config, _IdMakerConfig({option: True}))
+
+        from_list = IdMaker(
+            ("a",),
+            [pytest.param("x")],
+            None,
+            [b"\xff"],
+            config,
+            None,
+        ).make_unique_parameterset_ids()
+        assert from_list == [r"\xff"]
+
+        from_callable = IdMaker(
+            ("a",),
+            [pytest.param("x")],
+            lambda _: b"\xff",
+            None,
+            config,
+            None,
+        ).make_unique_parameterset_ids()
+        assert from_callable == [r"\xff"]
+
+    def test_bytes_parametrize_collection_with_escaping_disabled(
+        self, pytester: Pytester
+    ) -> None:
+        """Collection succeeds for bytes parametrize ids when escaping is off.
+
+        Regression test for #15473.
+        """
+        pytester.makeini(
+            """
+            [pytest]
+            disable_test_id_escaping_and_forfeit_all_rights_to_community_support = true
+            """
+        )
+        path = pytester.makepyfile(
+            """
+            import pytest
+
+            @pytest.mark.parametrize("v", [b"\\xff", b"ascii"])
+            def test_value(v):
+                pass
+
+            @pytest.mark.parametrize("v", ["x"], ids=[b"\\xff"])
+            def test_ids_list(v):
+                pass
+
+            @pytest.mark.parametrize("v", ["x"], ids=lambda value: b"\\xff")
+            def test_ids_callable(v):
+                pass
+
+            @pytest.mark.parametrize("v", ["ação"])
+            def test_unicode(v):
+                pass
+            """
+        )
+        items = pytester.getitems(path)
+        assert [item.name for item in items] == [
+            r"test_value[\xff]",
+            "test_value[ascii]",
+            r"test_ids_list[\xff]",
+            r"test_ids_callable[\xff]",
+            "test_unicode[ação]",
+        ]
+        result = pytester.runpytest(path, "-q")
+        result.assert_outcomes(passed=5)
+
     def test_class_or_function_idval(self) -> None:
         """Unit test for the expected behavior to obtain ids for parametrized
         values that are classes or functions: their __name__."""
