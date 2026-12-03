@@ -120,63 +120,6 @@ def pytest_runtest_protocol(item: Item, nextitem: Item | None) -> bool:
     return True
 
 
-@dataclasses.dataclass(frozen=True)
-class _ParametrizedExceptionState:
-    """Links on a parametrized exception, taken before the test runs.
-
-    ``suppress_context`` is restored last: assigning ``__cause__`` forces it on,
-    including when it is assigned ``None``.
-    """
-
-    traceback: types.TracebackType | None
-    context: BaseException | None
-    cause: BaseException | None
-    suppress_context: bool
-
-
-def _snapshot_parametrized_exceptions(
-    item: Item,
-) -> list[tuple[BaseException, _ParametrizedExceptionState]]:
-    """Snapshot ``BaseException`` values stored on a parametrized item.
-
-    ``@pytest.mark.parametrize`` keeps those instances for the whole session.
-    Raising one writes the test traceback, and any ``__context__`` / ``__cause__``,
-    onto that same object (#15483).
-    """
-    callspec = getattr(item, "callspec", None)
-    params = getattr(callspec, "params", None)
-    if not isinstance(params, dict):
-        return []
-    saved: list[tuple[BaseException, _ParametrizedExceptionState]] = []
-    seen: set[int] = set()
-    for value in params.values():
-        if not isinstance(value, BaseException) or id(value) in seen:
-            continue
-        seen.add(id(value))
-        saved.append(
-            (
-                value,
-                _ParametrizedExceptionState(
-                    value.__traceback__,
-                    value.__context__,
-                    value.__cause__,
-                    value.__suppress_context__,
-                ),
-            )
-        )
-    return saved
-
-
-def _restore_parametrized_exceptions(
-    saved: list[tuple[BaseException, _ParametrizedExceptionState]],
-) -> None:
-    for exc, state in saved:
-        exc.__traceback__ = state.traceback
-        exc.__context__ = state.context
-        exc.__cause__ = state.cause
-        exc.__suppress_context__ = state.suppress_context
-
-
 def runtestprotocol(
     item: Item, log: bool = True, nextitem: Item | None = None
 ) -> list[TestReport]:
@@ -185,9 +128,6 @@ def runtestprotocol(
         # This only happens if the item is re-run, as is done by
         # pytest-rerunfailures.
         item._initrequest()  # type: ignore[attr-defined]
-    # Taken before setup and restored only after the teardown report. The
-    # chained-exception repr reads these attributes while reports are built.
-    saved_exceptions = _snapshot_parametrized_exceptions(item)
     try:
         rep = call_and_report(item, "setup", log)
         reports = [rep]
@@ -208,7 +148,6 @@ def runtestprotocol(
         if hasrequest:
             item._request = False  # type: ignore[attr-defined]
             item.funcargs = None  # type: ignore[attr-defined]
-        _restore_parametrized_exceptions(saved_exceptions)
     return reports
 
 
